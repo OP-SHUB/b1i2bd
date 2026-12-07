@@ -28,7 +28,8 @@ JAR_AGE = float(os.environ.get("WAF_SERVER_JAR_AGE", "100"))
 _lock = threading.Lock()
 _jars = []            # [{id, cookies, proxy_url, harvested_ms, handed}]
 _minted = [0]
-_depleted = [0]
+_depleted = [0]       # tokens CUT by the consumer (dead/challenge)
+_expired = [0]        # tokens removed by age sweep (never fully used)
 _consumer = {}
 
 
@@ -41,9 +42,16 @@ def _fresh():
 
 def _sweep():
     now = time.time()
-    _jars[:] = [j for j in _jars
-                if now - j["harvested_ms"] / 1000.0 < JAR_AGE
-                and j["handed"] < JAR_OPS]
+    keep = []
+    for j in _jars:
+        age_ok = now - j["harvested_ms"] / 1000.0 < JAR_AGE
+        ops_ok = j["handed"] < JAR_OPS
+        if age_ok and ops_ok:
+            keep.append(j)
+        elif not age_ok:
+            _expired[0] += 1            # token expired unused/underused
+        # ops_ok False + age_ok: fully consumed -> silently dropped
+    _jars[:] = keep
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -89,7 +97,8 @@ class Handler(BaseHTTPRequestHandler):
                 handed = sum(j["handed"] for j in _jars)
                 st = {"available": len(_jars), "fresh": fresh,
                       "handed": handed, "minted": _minted[0],
-                      "depleted": _depleted[0],
+                      "depleted": _depleted[0], "expired": _expired[0],
+                      "dead": _depleted[0] + _expired[0],
                       "jar_ops": JAR_OPS, "jar_age_s": JAR_AGE,
                       "consumer": dict(_consumer), "ts": time.time()}
             return self._send(200, st)
