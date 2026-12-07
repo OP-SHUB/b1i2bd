@@ -21,7 +21,7 @@ PROXY_T = os.environ.get(
     "http://zxdbcl8uqj-session-{sid}:zk42gc9wpy@lite.flashproxy.io:6969")
 # SERVER MODE (recommended): POST jars to the waf_server API so vmbackup can
 # pull them from anywhere. Empty = local txt mode (waf_tokens.txt).
-SERVER_URL = os.environ.get("WAF_SERVER_URL", "http://127.0.0.1:8777")
+SERVER_URL = os.environ.get("WAF_SERVER_URL", "https://waf-harvester.onrender.com/")
 POOL = os.environ.get("WAF_JAR_POOL_DIR", os.path.join(HERE, "waf_jar_pool"))
 TOKENS_TXT = os.path.join(HERE, "waf_tokens.txt")
 LANES = max(1, int(sys.argv[1]) if len(sys.argv) > 1 else
