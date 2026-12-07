@@ -26,6 +26,74 @@ PROXY_T = os.environ.get(
 SERVER_URL = os.environ.get("WAF_SERVER_URL", "")
 TOKENS_TXT = os.path.join(HERE, "waf_tokens.txt")
 SERVER_JS = os.path.join(HERE, "waf_harvest_server.js")
+# Embedded fallback: the harvester writes this itself so a single copied
+# waf_harvester.py works on any device (Termux/phone) without missing files.
+_HARVEST_JS_SRC = r'''// waf_harvest_server.js - PERSISTENT harvester: one Chrome, many mints.
+// Prints ONE JSON line per jar (minted_ms, harvested_at, proxy_url, cookies).
+const { chromium } = require('playwright');
+const os = require('os');
+const CHANNEL = process.env.WAF_BROWSER_CHANNEL || 'chrome';
+const EXEC = process.env.WAF_BROWSER_EXEC || '';
+const NOSANDBOX = process.env.WAF_BROWSER_NO_SANDBOX === '1' ||
+                  os.platform() === 'android' ||
+                  (process.env.PREFIX || '').includes('com.termux');
+(async () => {
+  const tmpl = process.argv[2] ||
+    'http://zxdbcl8uqj-session-{sid}:zk42gc9wpy@lite.flashproxy.io:6969';
+  const PAR = parseInt(process.argv[3] || '2', 10);
+  const args = ['--disable-blink-features=AutomationControlled'];
+  if (NOSANDBOX) args.push('--no-sandbox', '--disable-dev-shm-usage');
+  const launchOpts = { headless: true, args };
+  if (CHANNEL && CHANNEL !== 'chromium') launchOpts.channel = CHANNEL;
+  if (EXEC) launchOpts.executablePath = EXEC;
+  const browser = await chromium.launch(launchOpts);
+  async function mintOnce(idx) {
+    const sid = 'srv' + idx + Math.random().toString(36).slice(2, 8);
+    const u = new URL(tmpl.replace('{sid}', sid));
+    const proxy = { server: u.origin, username: decodeURIComponent(u.username),
+                    password: decodeURIComponent(u.password) };
+    const t0 = Date.now();
+    let ctx = null;
+    try {
+      ctx = await browser.newContext({ proxy, viewport: null, locale: 'en-US',
+                                       timezoneId: 'Asia/Manila' });
+      const page = await ctx.newPage();
+      await page.goto('https://mtacc.mobilelegends.com/v3.0/inapp/login-new',
+        { waitUntil: 'commit', timeout: 25000 }).catch(() => {});
+      let minted = -1;
+      for (let i = 0; i < 80; i++) {
+        try {
+          if ((await ctx.cookies()).some((c) => c.name === 'ssxmod_itna')) {
+            minted = Date.now() - t0; break;
+          }
+        } catch (_) {}
+        await page.waitForTimeout(120);
+      }
+      if (minted > 0) {
+        const cookies = await ctx.cookies();
+        const line = JSON.stringify({ minted_ms: minted,
+          harvested_at: Date.now(),
+          proxy_url: tmpl.replace('{sid}', sid),
+          cookies: cookies.map((c) => ({ name: c.name, value: c.value,
+                                         domain: c.domain, path: c.path })) });
+        console.log(line);
+      }
+    } catch (e) {
+      console.error(JSON.stringify({ err: String(e).slice(0, 90) }));
+    } finally {
+      try { if (ctx) await ctx.close(); } catch (_) {}
+    }
+  }
+  let idx = 0;
+  async function lane(laneIdx) {
+    while (true) {
+      await mintOnce(laneIdx * 1000 + (idx++));
+    }
+  }
+  const lanes = [];
+  for (let i = 0; i < PAR; i++) lanes.push(lane(i));
+  await Promise.all(lanes);
+})().catch((e) => { console.error('fatal ' + String(e).slice(0, 120)); process.exit(1); });'''
 # PAR: concurrent mint contexts inside ONE Chrome. 3 keeps jars landing
 # every ~2-5s with a single browser launch (the old 3-lane setup paid 3
 # launches and the same concurrency).
@@ -228,6 +296,16 @@ def _is_termux():
 if __name__ == "__main__":
     print("[harvester] standalone: par=%d servers=%d deliver=%s pool=%s" %
           (PAR, SERVERS, "server" if SERVER_URL else "txt", POOL), flush=True)
+    # self-contained: write the harvest server JS if the device is missing it
+    if not os.path.exists(SERVER_JS):
+        try:
+            with open(SERVER_JS, "w", encoding="utf-8") as f:
+                f.write(_HARVEST_JS_SRC)
+            print("[harvester] wrote %s (embedded)" % os.path.basename(SERVER_JS),
+                  flush=True)
+        except Exception as e:
+            print("[harvester] CANNOT write %s: %s" %
+                  (SERVER_JS, str(e)[:80]), flush=True)
     threading.Thread(target=dash_loop, daemon=True).start()
     ths = [threading.Thread(target=server_loop, args=(i,), daemon=True)
            for i in range(SERVERS)]
