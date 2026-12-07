@@ -18,8 +18,9 @@ import os, json, time, random, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-HOST = os.environ.get("WAF_SERVER_HOST", "127.0.0.1")
-PORT = int(os.environ.get("WAF_SERVER_PORT", "8777"))
+HOST = os.environ.get("WAF_SERVER_HOST", "0.0.0.0")
+# Render sets PORT; local runs fall back to 8777
+PORT = int(os.environ.get("PORT", os.environ.get("WAF_SERVER_PORT", "8777")))
 KEY = os.environ.get("WAF_SERVER_KEY", "")
 JAR_OPS = int(os.environ.get("WAF_SERVER_JAR_OPS", "12"))
 JAR_AGE = float(os.environ.get("WAF_SERVER_JAR_AGE", "100"))
@@ -62,6 +63,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path == "/":
+            return self._send(200, {"ok": True, "service": "waf-jar-pool",
+                                    "endpoints": ["/jars?count=N", "/status"]})
         if u.path == "/jars":
             if not self._auth():
                 return self._send(403, {"error": "bad key"})
